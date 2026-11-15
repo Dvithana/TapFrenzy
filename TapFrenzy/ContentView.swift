@@ -1,5 +1,5 @@
 import SwiftUI
-internal import Combine
+import Combine
 
 enum GamePhase {
     case idle, playing, over
@@ -11,6 +11,10 @@ struct ContentView: View {
     @State private var phase: GamePhase = .idle
     @State private var score = 0
     @State private var timeRemaining = 10
+    @State private var isNewBest = false
+
+    @AppStorage("highScore") private var highScore = 0
+    @AppStorage("gamesPlayed") private var gamesPlayed = 0
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -68,10 +72,20 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             Text("\(score)")
                 .font(.system(size: 80, weight: .heavy, design: .rounded))
+            if isNewBest {
+                Text("🏆 NEW BEST!")
+                    .font(.title2.bold())
+                    .foregroundStyle(.orange)
+            }
+            Text("Best: \(highScore)")
+                .font(.title3)
+            Text("Games played: \(gamesPlayed)")
+                .foregroundStyle(.secondary)
             Button("Play Again", action: resetGame)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .tint(.green)
+                .padding(.top)
             Spacer()
         }
     }
@@ -88,13 +102,23 @@ struct ContentView: View {
             timeRemaining -= 1
         }
         if timeRemaining == 0 {
-            phase = .over
+            endGame()
+        }
+    }
+
+    private func endGame() {
+        phase = .over
+        gamesPlayed += 1
+        if score > highScore {
+            highScore = score
+            isNewBest = true
         }
     }
 
     private func resetGame() {
         score = 0
         timeRemaining = roundLength
+        isNewBest = false
         phase = .idle
     }
 }
