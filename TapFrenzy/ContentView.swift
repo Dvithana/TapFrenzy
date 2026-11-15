@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var lastTap: Date?
     @State private var scoreBump = false
     @State private var isNewBest = false
+    @State private var canRestart = false
 
     @AppStorage("highScore") private var highScore = 0
     @AppStorage("gamesPlayed") private var gamesPlayed = 0
@@ -142,6 +143,7 @@ struct ContentView: View {
                 .controlSize(.large)
                 .tint(.green)
                 .padding(.top)
+                .disabled(!canRestart)
             Spacer()
         }
     }
@@ -194,6 +196,12 @@ struct ContentView: View {
             isNewBest = true
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+
+        // Stop a leftover tap from instantly pressing Play Again
+        canRestart = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            canRestart = true
+        }
     }
 
     private func resetGame() {
