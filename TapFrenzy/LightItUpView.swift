@@ -71,7 +71,12 @@ struct LightItUpView: View {
     @State private var flashIsGood = true
     @State private var scoreBump = false
     @State private var showLevelUp = false
+    @State private var isNewBest = false
     @State private var canRestart = false
+
+    // Saved between app launches (separate from Tap Frenzy's high score)
+    @AppStorage("lightItUpHighScore") private var highScore = 0
+    @AppStorage("lightItUpGamesPlayed") private var gamesPlayed = 0
 
     // One game clock drives everything: lighting cards, spotting misses, levels and time
     private let clock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
@@ -94,7 +99,7 @@ struct LightItUpView: View {
 
                 Group {
                     if phase == .over {
-                        gameOverView
+                        gameOverView(minHeight: geo.size.height - 32)
                     } else if isWide {
                         // Landscape: info on the left, cards on the right
                         HStack(spacing: 24) {
@@ -263,7 +268,7 @@ struct LightItUpView: View {
 
     private var statusText: String {
         switch phase {
-        case .idle: return "TAP ANY CARD TO START"
+        case .idle: return "BEST \(highScore) · TAP A CARD TO START"
         case .playing: return "HIT THE LIGHT!"
         case .over: return ""
         }
@@ -332,51 +337,71 @@ struct LightItUpView: View {
 
     // MARK: - Game over
 
-    private var gameOverView: some View {
-        VStack(spacing: 16) {
-            Spacer()
+    private func gameOverView(minHeight: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Spacer()
 
-            Text(lives <= 0 ? "OUT OF LIVES" : "ROUND OVER")
-                .font(.system(size: 40, weight: .black, design: .rounded))
-                .foregroundStyle(
-                    LinearGradient(colors: [.red, .orange], startPoint: .leading, endPoint: .trailing)
-                )
-                .shadow(color: .red, radius: 12)
+                Text(lives <= 0 ? "OUT OF LIVES" : "ROUND OVER")
+                    .font(.system(size: 40, weight: .black, design: .rounded))
+                    .foregroundStyle(
+                        LinearGradient(colors: [.red, .orange], startPoint: .leading, endPoint: .trailing)
+                    )
+                    .shadow(color: .red, radius: 12)
 
-            Text("FINAL SCORE")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.6))
+                Text("\(score)")
+                    .font(.system(size: 90, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .shadow(color: accent, radius: 15)
 
-            Text("\(score)")
-                .font(.system(size: 90, weight: .black, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white)
-                .shadow(color: accent, radius: 15)
-
-            Text("REACHED LEVEL \(level.rawValue)")
-                .font(.system(size: 18, weight: .heavy, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(accent))
-                .shadow(color: accent, radius: 10)
-
-            Button(action: resetRound) {
-                Text("PLAY AGAIN")
-                    .font(.system(size: 24, weight: .black, design: .rounded))
+                Text("REACHED LEVEL \(level.rawValue)")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 40)
-                    .padding(.vertical, 16)
-                    .background(Capsule().fill(Color.green))
-                    .shadow(color: .green, radius: 15)
-            }
-            .buttonStyle(ArcadeButtonStyle())
-            .disabled(!canRestart)
-            .opacity(canRestart ? 1 : 0.4)
-            .padding(.top, 6)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(accent))
+                    .shadow(color: accent, radius: 10)
 
-            Spacer()
+                if isNewBest {
+                    Text("🏆 NEW HIGH SCORE! 🏆")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .foregroundStyle(.yellow)
+                        .shadow(color: .orange, radius: 10)
+                        .modifier(PulseEffect(active: true))
+                }
+
+                HStack(spacing: 12) {
+                    hudPanel("BEST", colour: .yellow) {
+                        Text("\(highScore)")
+                            .font(.system(size: 24, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.yellow)
+                    }
+                    hudPanel("GAMES", colour: .cyan) {
+                        Text("\(gamesPlayed)")
+                            .font(.system(size: 24, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.cyan)
+                    }
+                }
+                .frame(maxWidth: 260)
+
+                Button(action: resetRound) {
+                    Text("PLAY AGAIN")
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 40)
+                        .padding(.vertical, 16)
+                        .background(Capsule().fill(Color.green))
+                        .shadow(color: .green, radius: 15)
+                }
+                .buttonStyle(ArcadeButtonStyle())
+                .disabled(!canRestart)
+                .opacity(canRestart ? 1 : 0.4)
+                .padding(.top, 6)
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, minHeight: max(0, minHeight))
         }
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Game logic
@@ -504,16 +529,26 @@ struct LightItUpView: View {
         level = .one
         cards = (0..<Level.one.gridCount).map { _ in Card() }
         nextLightAt = 1.0
+        isNewBest = false
         phase = .playing
         showLevelFlash()
     }
 
     private func endRound() {
+        guard phase == .playing else { return }
+
         for i in cards.indices {
             cards[i].isLit = false
         }
         phase = .over
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+
+        // Save stats for this mode
+        gamesPlayed += 1
+        if score > highScore {
+            highScore = score
+            isNewBest = true
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(isNewBest ? .success : .warning)
 
         // Stop a leftover tap from instantly pressing Play Again
         canRestart = false
@@ -529,6 +564,7 @@ struct LightItUpView: View {
         level = .one
         cards = (0..<Level.one.gridCount).map { _ in Card() }
         flashID = nil
+        isNewBest = false
         phase = .idle
     }
 }
