@@ -12,15 +12,56 @@ enum LightPhase {
     case idle, playing, over
 }
 
+// Each level has more cards and a shorter lit window
+enum Level: Int {
+    case one = 1, two, three, four
+
+    var gridCount: Int {
+        switch self {
+        case .one: return 3
+        case .two: return 4
+        case .three: return 6
+        case .four: return 9
+        }
+    }
+
+    var litWindow: Double {
+        switch self {
+        case .one: return 1.2
+        case .two: return 0.9
+        case .three: return 0.7
+        case .four: return 0.5
+        }
+    }
+
+    var colour: Color {
+        switch self {
+        case .one: return .yellow
+        case .two: return .cyan
+        case .three: return .orange
+        case .four: return .pink
+        }
+    }
+
+    // Which level applies at this point in the round
+    static func forTime(_ seconds: Double) -> Level {
+        switch seconds {
+        case ..<15: return .one
+        case ..<30: return .two
+        case ..<45: return .three
+        default: return .four
+        }
+    }
+}
+
 struct LightItUpView: View {
-    private let cardCount = 3
-    private let litWindow = 1.2       // seconds a card stays lit
+    private let roundLength: Double = 60
     private let tickInterval = 0.1    // game clock speed
     private let startingLives = 3
-    private let accent: Color = .yellow
 
     @State private var phase: LightPhase = .idle
-    @State private var cards: [Card] = (0..<3).map { _ in Card() }
+    @State private var level: Level = .one
+    @State private var cards: [Card] = (0..<Level.one.gridCount).map { _ in Card() }
     @State private var score = 0
     @State private var lives = 3
     @State private var elapsed: Double = 0
@@ -29,11 +70,18 @@ struct LightItUpView: View {
     @State private var flashID: UUID?
     @State private var flashIsGood = true
     @State private var scoreBump = false
+    @State private var showLevelUp = false
     @State private var canRestart = false
 
-    // One game clock drives everything: lighting cards and spotting misses
+    // One game clock drives everything: lighting cards, spotting misses, levels and time
     private let clock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     private let tapHaptic = UIImpactFeedbackGenerator(style: .medium)
+
+    private var accent: Color { level.colour }
+
+    private var timeLeft: Int {
+        max(0, Int(ceil(roundLength - elapsed)))
+    }
 
     // MARK: - Screen
 
@@ -50,9 +98,10 @@ struct LightItUpView: View {
                     } else if isWide {
                         // Landscape: info on the left, cards on the right
                         HStack(spacing: 24) {
-                            VStack(spacing: 14) {
+                            VStack(spacing: 12) {
                                 titleView
-                                hud
+                                hud(isWide: true)
+                                timeBar
                                 statusView
                             }
                             .frame(width: 260)
@@ -60,18 +109,31 @@ struct LightItUpView: View {
                         }
                     } else {
                         // Portrait: everything stacked
-                        VStack(spacing: 16) {
+                        VStack(spacing: 14) {
                             titleView
-                            hud
+                            hud(isWide: false)
+                            timeBar
                             statusView
                             grid
                         }
                     }
                 }
                 .padding()
+
+                // "LEVEL 2!" flash
+                if showLevelUp {
+                    Text("LEVEL \(level.rawValue)!")
+                        .font(.system(size: 64, weight: .black, design: .rounded))
+                        .foregroundStyle(accent)
+                        .shadow(color: accent, radius: 25)
+                        .transition(.scale.combined(with: .opacity))
+                        .allowsHitTesting(false)
+                }
             }
         }
         .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.4), value: level)
+        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: showLevelUp)
         .onReceive(clock) { _ in gameTick() }
     }
 
@@ -83,7 +145,7 @@ struct LightItUpView: View {
                 endPoint: .bottom
             )
             RadialGradient(
-                colors: [accent.opacity(0.18), .clear],
+                colors: [accent.opacity(0.22), .clear],
                 center: .top,
                 startRadius: 0,
                 endRadius: 500
@@ -94,7 +156,7 @@ struct LightItUpView: View {
 
     private var titleView: some View {
         Text("LIGHT IT UP")
-            .font(.system(size: 38, weight: .black, design: .rounded))
+            .font(.system(size: 36, weight: .black, design: .rounded))
             .foregroundStyle(
                 LinearGradient(colors: [.yellow, .orange], startPoint: .leading, endPoint: .trailing)
             )
@@ -103,27 +165,63 @@ struct LightItUpView: View {
 
     // MARK: - HUD
 
-    private var hud: some View {
-        HStack(spacing: 10) {
-            hudPanel("SCORE", colour: .white) {
-                Text("\(score)")
-                    .font(.system(size: 24, weight: .black, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .scaleEffect(scoreBump ? 1.25 : 1.0)
+    @ViewBuilder
+    private func hud(isWide: Bool) -> some View {
+        if isWide {
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    scorePanel
+                    levelPanel
+                }
+                HStack(spacing: 10) {
+                    livesPanel
+                    timePanel
+                }
             }
-            hudPanel("LIVES", colour: .red) {
-                heartsView
+        } else {
+            HStack(spacing: 8) {
+                scorePanel
+                levelPanel
+                livesPanel
+                timePanel
             }
         }
     }
 
-    private var heartsView: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<startingLives, id: \.self) { i in
-                Image(systemName: i < lives ? "heart.fill" : "heart")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(i < lives ? Color.red : Color.white.opacity(0.3))
+    private var scorePanel: some View {
+        hudPanel("SCORE", colour: .white) {
+            Text("\(score)")
+                .font(.system(size: 24, weight: .black, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white)
+                .scaleEffect(scoreBump ? 1.25 : 1.0)
+        }
+    }
+
+    private var levelPanel: some View {
+        hudPanel("LEVEL", colour: accent) {
+            Text("\(level.rawValue)")
+                .font(.system(size: 24, weight: .black, design: .rounded))
+                .foregroundStyle(accent)
+        }
+    }
+
+    private var livesPanel: some View {
+        hudPanel("LIVES", colour: .red) {
+            HStack(spacing: 3) {
+                ForEach(0..<startingLives, id: \.self) { i in
+                    Image(systemName: i < lives ? "heart.fill" : "heart")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(i < lives ? Color.red : Color.white.opacity(0.3))
+                }
             }
+        }
+    }
+
+    private var timePanel: some View {
+        hudPanel("TIME", colour: timeLeft <= 10 ? .red : .white) {
+            Text("\(timeLeft)")
+                .font(.system(size: 24, weight: .black, design: .rounded).monospacedDigit())
+                .foregroundStyle(timeLeft <= 10 ? Color.red : Color.white)
         }
     }
 
@@ -139,6 +237,20 @@ struct LightItUpView: View {
         .frame(height: 64)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(colour.opacity(0.7), lineWidth: 2))
+    }
+
+    private var timeBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.1))
+                Capsule()
+                    .fill(accent)
+                    .frame(width: geo.size.width * CGFloat(max(0, roundLength - elapsed) / roundLength))
+                    .shadow(color: accent, radius: 8)
+            }
+        }
+        .frame(height: 10)
     }
 
     private var statusView: some View {
@@ -221,7 +333,7 @@ struct LightItUpView: View {
     // MARK: - Game over
 
     private var gameOverView: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 16) {
             Spacer()
 
             Text(lives <= 0 ? "OUT OF LIVES" : "ROUND OVER")
@@ -240,6 +352,14 @@ struct LightItUpView: View {
                 .foregroundStyle(.white)
                 .shadow(color: accent, radius: 15)
 
+            Text("REACHED LEVEL \(level.rawValue)")
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(accent))
+                .shadow(color: accent, radius: 10)
+
             Button(action: resetRound) {
                 Text("PLAY AGAIN")
                     .font(.system(size: 24, weight: .black, design: .rounded))
@@ -252,6 +372,7 @@ struct LightItUpView: View {
             .buttonStyle(ArcadeButtonStyle())
             .disabled(!canRestart)
             .opacity(canRestart ? 1 : 0.4)
+            .padding(.top, 6)
 
             Spacer()
         }
@@ -263,6 +384,19 @@ struct LightItUpView: View {
     private func gameTick() {
         guard phase == .playing else { return }
         elapsed += tickInterval
+
+        // Round over when time runs out
+        if elapsed >= roundLength {
+            endRound()
+            return
+        }
+
+        // Move to the next level as time passes
+        let newLevel = Level.forTime(elapsed)
+        if newLevel != level {
+            levelUp(to: newLevel)
+            return
+        }
 
         if let i = cards.firstIndex(where: { $0.isLit }) {
             // Missed: the light went out before the player tapped it
@@ -279,12 +413,29 @@ struct LightItUpView: View {
         }
     }
 
+    private func levelUp(to newLevel: Level) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+            level = newLevel
+            cards = (0..<newLevel.gridCount).map { _ in Card() }
+        }
+        nextLightAt = elapsed + 1.0    // short breather after levelling up
+        showLevelFlash()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    private func showLevelFlash() {
+        showLevelUp = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            showLevelUp = false
+        }
+    }
+
     private func lightRandomCard() {
         guard let i = cards.indices.randomElement() else { return }
         withAnimation(.easeInOut(duration: 0.15)) {
             cards[i].isLit = true
         }
-        litUntil = elapsed + litWindow
+        litUntil = elapsed + level.litWindow
     }
 
     // Short random gap before the next card lights up
@@ -350,9 +501,11 @@ struct LightItUpView: View {
         score = 0
         lives = startingLives
         elapsed = 0
-        cards = (0..<cardCount).map { _ in Card() }
-        nextLightAt = 0.8
+        level = .one
+        cards = (0..<Level.one.gridCount).map { _ in Card() }
+        nextLightAt = 1.0
         phase = .playing
+        showLevelFlash()
     }
 
     private func endRound() {
@@ -373,7 +526,8 @@ struct LightItUpView: View {
         score = 0
         lives = startingLives
         elapsed = 0
-        cards = (0..<cardCount).map { _ in Card() }
+        level = .one
+        cards = (0..<Level.one.gridCount).map { _ in Card() }
         flashID = nil
         phase = .idle
     }
